@@ -37,7 +37,7 @@ GH_SCRIPT = os.path.expanduser("~/.shared-agent-skills/operations/radar-data-col
 
 # 重试
 MAX_RETRIES = 3
-RETRY_DELAY = 300  # 5 min
+RETRY_DELAY = 30  # 秒；原 300s 会让 04:00 采集挂 10 分钟以上，cron 迟迟不落库
 
 # ═══════════════════════════════════════════════════════════
 # DB helpers（确定性，无 LLM）
@@ -283,6 +283,33 @@ def _fetch_dom_gold():
                 return price, None  # change_pct=None 表示用不到
     except Exception as e:
         print(f"  [DOM_GOLD] Kline failed: {e}")
+
+    # ── 兜底接口：新浪财经沪金现货（东财整体不可用时）──
+    # 2026-11-27 实测：push2.eastmoney.com / push2his.eastmoney.com 均返回
+    # "Empty reply from server"（非参数问题），单一东财源会导致整轮采集失败。
+    # 新浪字段口径（与 gold-daily-report 插件一致）：
+    #   0=最新价 4=最高 5=最低 6=时间 7=昨收 8=开盘 12=日期 13=名称
+    try:
+        raw = http_get("https://hq.sinajs.cn/list=gds_AU9999", headers={
+            "Referer": "https://finance.sina.com.cn",
+            "User-Agent": "Mozilla/5.0"
+        }, timeout=8)
+        if raw:
+            m = re.search(r'hq_str_gds_AU9999="([^"]*)"', raw)
+            if m:
+                f = m.group(1).split(",")
+                price = float(f[0])
+                prev = float(f[7]) if len(f) > 7 and f[7] else 0.0
+                if 300 < price < 3000:
+                    change_pct = round((price - prev) / prev * 100, 2) if prev > 0 else None
+                    if change_pct is None:
+                        print(f"  [DOM_GOLD] Sina OK: ¥{price}/g (涨跌幅缺失)")
+                    else:
+                        print(f"  [DOM_GOLD] Sina OK: ¥{price}/g ({change_pct:+.2f}%)")
+                    return price, change_pct
+                raise ValueError(f"Sina AU9999 out of range: {price}")
+    except Exception as e:
+        print(f"  [DOM_GOLD] Sina failed: {e}")
 
     raise ValueError("All domestic gold sources failed")
 
