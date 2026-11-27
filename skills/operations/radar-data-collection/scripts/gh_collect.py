@@ -399,14 +399,23 @@ def get_recently_pushed_repos(days):
 
 
 def hp_pinned_recently(owner_repo, days):
-    """HP 源是否近 N 天以置顶身份（blacklist_score >= 9999）写过库。
-    用于 HP 源降频判定。"""
+    """HP 源是否近 N 天以置顶身份（HP 条目）写过库。用于 HP 源降频判定。
+
+    2026-11-28 修复自毁式判定：原条件用 blacklist_score >= 9999，但 dedup
+    一旦生效，写入分数会被降为 score_dedup(100.0)，历史行不再满足 >= 9999，
+    于是隔天 dedup 失效、HP 分数回到 9999，再下一天又命中并降回 100，
+    呈交替出现（11-13、11-20、11-28 三次复现 9999）。
+
+    改用 HP 条目的稳定特征：period_new_stars = 0（trending 行必有今日新增星，
+    实测近 11 天零误伤）且 blacklist_score >= 100（同时覆盖 dedup 前后两种取值）。
+    """
     sql = (
         f"SELECT COUNT(*) FROM news_articles "
         f"WHERE category='github' "
         f"  AND article_date >= (DATE '{TODAY}' - INTERVAL '{days} day') "
         f"  AND split_part(title, ' —', 1) = '{owner_repo}' "
-        f"  AND blacklist_score >= 9999;"
+        f"  AND period_new_stars = 0 "
+        f"  AND blacklist_score >= 100;"
     )
     r = DB_PSQL(sql)
     try:
