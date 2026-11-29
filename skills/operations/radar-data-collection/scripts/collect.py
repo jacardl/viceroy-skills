@@ -130,12 +130,22 @@ def lock_set(tag):
 
 import urllib.request
 from urllib.error import URLError, HTTPError
+import gzip
 
 def http_get(url, headers=None, timeout=30):
     req = urllib.request.Request(url, headers=headers or {})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="replace")
+            raw = resp.read()
+            # 2026-11-30：AIHOT 改为只发压缩内容（未带 Accept-Encoding 时返回
+            # 406 compression_required）。urllib 不自动发也不自动解 gzip，
+            # 这里按响应头判断并解压。
+            if (resp.headers.get("Content-Encoding", "") or "").lower() == "gzip":
+                try:
+                    raw = gzip.decompress(raw)
+                except OSError:
+                    pass
+            return raw.decode("utf-8", errors="replace")
     except Exception as e:
         print(f"  WARN http_get {url[-30:]}: {e}")
         return None
@@ -393,7 +403,9 @@ def step_ai():
 
     def attempt():
         resp = http_get(RULE_AI["api_url"],
-                        headers={"User-Agent": RULE_AI["ua"]}, timeout=30)
+                        headers={"User-Agent": RULE_AI["ua"],
+                                 "Accept-Encoding": "gzip"},
+                        timeout=30)
         if not resp:
             raise ValueError("aihot empty")
         data = json.loads(resp)
