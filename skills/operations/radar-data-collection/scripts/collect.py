@@ -333,7 +333,12 @@ def _fetch_tips_fred():
     FRED 的 DFII10 即 10Y TIPS 实际收益率，与财政部 daily_treasury_real_yield_curve
     的 10 YR 同源同值（实测 11-27 均为 2.79），可作等价兜底。
     """
-    raw = http_get(RULE_GOLD["tips_fred_url"], headers={"User-Agent": "Mozilla/5.0"})
+    # FRED 对浏览器式 UA（Mozilla/5.0）会挂起直到读超时，必须用 curl 式 UA
+    # （2026-12-02 实测：Mozilla/5.0 → read timeout；curl/8.7.1 → 正常 200）
+    raw = http_get(RULE_GOLD["tips_fred_url"], timeout=45, headers={
+        "User-Agent": "curl/8.7.1",
+        "Accept": "*/*",
+    })
     if not raw:
         raise ValueError("FRED DFII10 empty")
     lines = [l.strip() for l in raw.strip().split("\n") if l.strip()]
