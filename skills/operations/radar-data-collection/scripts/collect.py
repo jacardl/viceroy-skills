@@ -189,6 +189,8 @@ RULE_GOLD = {
                     "?type=daily_treasury_real_yield_curve"
                     "&field_tdr_date_value=2026&download=true"),
     "tips_header": {"User-Agent": "Mozilla/5.0", "Accept": "text/csv"},
+    # TIPS 备用源：FRED DFII10（10Y TIPS 实际收益率，与财政部同源同值）
+    "tips_fred_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFII10",
 }
 
 def _fetch_intl_gold():
@@ -323,37 +325,80 @@ def _fetch_dom_gold():
 
     raise ValueError("All domestic gold sources failed")
 
-def _fetch_tips():
-    """TIPS 十年期国债真实收益率：treasury.gov CSV，取最新交易日。"""
-    raw = http_get(RULE_GOLD["tips_url"], headers=RULE_GOLD["tips_header"])
+def _fetch_tips_fred():
+    """TIPS 备用源：FRED DFII10（10-Year TIPS 实际收益率常数到期序列）。
+
+    2026-12-02 实测：treasury.gov 的 daily-treasury-rates.csv 端点整体返回 404
+    （所有 URL 变体均 404，非参数问题），导致金价整轮采集失败。
+    FRED 的 DFII10 即 10Y TIPS 实际收益率，与财政部 daily_treasury_real_yield_curve
+    的 10 YR 同源同值（实测 11-27 均为 2.79），可作等价兜底。
+    """
+    raw = http_get(RULE_GOLD["tips_fred_url"], headers={"User-Agent": "Mozilla/5.0"})
     if not raw:
-        raise ValueError("Treasury.gov empty")
-    lines = raw.strip().split("\n")
+        raise ValueError("FRED DFII10 empty")
+    lines = [l.strip() for l in raw.strip().split("\n") if l.strip()]
     if len(lines) < 2:
-        raise ValueError(f"Treasury CSV too short: {len(lines)}")
-    # 第一行是 header
-    header = [h.strip().strip('"') for h in lines[0].split(",")]
-    # 找到 '10 YR' 列，兼容 '10 Yr' 等大小写变体
-    col_name = next((h for h in header if h.upper() == "10 YR"), None)
-    if col_name is None:
-        # 尝试替代列名
-        for h in header:
-            if "10" in h and "YR" in h.upper():
-                col_name = h
-                break
-        else:
-            raise ValueError(f"No '10 YR' in header: {header}")
-    col_idx = header.index(col_name)
-    # 从最后一行读（最新交易日）
-    last = [h.strip().strip('"') for h in lines[1].split(",")]
-    tips_yield = float(last[col_idx])
-    # 读倒数第二行（昨日）算涨跌
-    prev_tips = 0.0
-    if len(lines) >= 3:
-        prev = [h.strip().strip('"') for h in lines[2].split(",")]
-        prev_tips = float(prev[col_idx])
+        raise ValueError(f"FRED CSV too short: {len(lines)}")
+    # 升序 CSV：取最后两个非空值（最新有值交易日 + 其前一个有值交易日）
+    vals = []
+    for l in lines[1:]:
+        parts = l.split(",")
+        if len(parts) < 2:
+            continue
+        v = parts[1].strip().strip('"')
+        if not v:
+            continue
+        try:
+            vals.append((parts[0].strip(), float(v)))
+        except ValueError:
+            continue
+    if not vals:
+        raise ValueError("FRED DFII10 no values")
+    tips_yield = vals[-1][1]
+    prev_tips = vals[-2][1] if len(vals) >= 2 else tips_yield
     tips_change = round(tips_yield - prev_tips, 3)
+    print(f"  [TIPS] FRED OK: {tips_yield:.3f}% ({tips_change:+.3f}pp) "
+          f"@{vals[-1][0]} [fallback]")
     return tips_yield, tips_change
+
+def _fetch_tips():
+    """TIPS 十年期国债真实收益率：treasury.gov CSV，取最新交易日。
+
+    2026-12-02：treasury.gov CSV 端点 404 时自动退回 FRED DFII10（等价口径）。
+    """
+    try:
+        raw = http_get(RULE_GOLD["tips_url"], headers=RULE_GOLD["tips_header"])
+        if not raw:
+            raise ValueError("Treasury.gov empty")
+        lines = raw.strip().split("\n")
+        if len(lines) < 2:
+            raise ValueError(f"Treasury CSV too short: {len(lines)}")
+        # 第一行是 header
+        header = [h.strip().strip('"') for h in lines[0].split(",")]
+        # 找到 '10 YR' 列，兼容 '10 Yr' 等大小写变体
+        col_name = next((h for h in header if h.upper() == "10 YR"), None)
+        if col_name is None:
+            # 尝试替代列名
+            for h in header:
+                if "10" in h and "YR" in h.upper():
+                    col_name = h
+                    break
+            else:
+                raise ValueError(f"No '10 YR' in header: {header}")
+        col_idx = header.index(col_name)
+        # 从最后一行读（最新交易日）
+        last = [h.strip().strip('"') for h in lines[1].split(",")]
+        tips_yield = float(last[col_idx])
+        # 读倒数第二行（昨日）算涨跌
+        prev_tips = 0.0
+        if len(lines) >= 3:
+            prev = [h.strip().strip('"') for h in lines[2].split(",")]
+            prev_tips = float(prev[col_idx])
+        tips_change = round(tips_yield - prev_tips, 3)
+        return tips_yield, tips_change
+    except Exception as e:
+        print(f"  [TIPS] Treasury.gov failed: {e} -> fallback to FRED DFII10")
+        return _fetch_tips_fred()
 
 def step_gold():
     print(f"[GOLD] Fetching for {TODAY}")
