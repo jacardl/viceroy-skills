@@ -1,34 +1,31 @@
 #!/usr/bin/env python3
 """
-radar-daily-report 推送脚本 v4.5
+radar-daily-report 推送脚本 v5.0
 
 铁律：
   - 不 fallback 旧数据，数据缺失直接告警
   - 所有字段按 DB schema 硬编码，不走 LLM 补字段
   - 与 collect.py / gh_collect.py 字段含义严格对齐（LRN-20260805-001/002）
 
-变更记录（v4.5, 2026-08-15）：
-  - 配合 P0-2 → P1-1 策略切换：预检查不达标时 push.py 仍运行
-  - 新增 fmt_cny() / fmt_usd() 助手：None 字段不再触发 TypeError
-  - 缺国内金价时显示 "N/A（采集未完成）"（东财 API 关闭场景）
+变更记录（v5.0, 2026-12-06）：
+  - 移除 MSG1 金价速览：黄金改由独立的 gold-daily-report 详细日报承载
+  - 输出改为 ===MSG1=== AI 热讯 + ===MSG2=== GitHub 黑马 + ===META===
+  - META 去掉 gold_ok
 
 变更记录（v4.8, 2026-08-19）：
-  - build_msg3 增加 is_bad_desc() 过滤：summary/content 是 raw URL HTML 实体时不显示
+  - build_gh 增加 is_bad_desc() 过滤：summary/content 是 raw URL HTML 实体时不显示
   - 配套 fill_ai_zh.py 扩展：--category=ai|github|all 批量改 description 坏数据
-    （空 / URL HTML / 全英文 → 用 9Router ds/deepseek-chat 改写为中文 ≤80 字）
+    （空 / URL HTML / 全英文 → 改写为中文 ≤80 字）
 
 变更记录（v4.4, 2026-08-13）：
-  - MSG2: description 优先（v4.1 铁律字段对齐，原代码只读 summary/content）
-  - MSG4: 标题/分数分两行；desc/url 缺时显示（暂无简介）/（链接待补）兜底
-  - MSG1: gold_note fallback 标识"（无趋势点评）"
+  - AI 段: description 优先（v4.1 铁律字段对齐，原代码只读 summary/content）
+  - GitHub 段: 标题/分数分两行；desc/url 缺时显示（暂无简介）/（链接待补）兜底
   - 缺数据点诊断更友好，便于定位 collect.py / gh_collect.py 采集 bug
 
-输出：===MSG1=== ~ ===MSG3=== + ===META=== 四段到 stdout
+输出：===MSG1=== AI 热讯 + ===MSG2=== GitHub 黑马 + ===META=== 到 stdout
+（黄金日报由 gold-daily-report skill 单独生成，不进本脚本）
 
 字段映射（与 collect.py / gh_collect.py 同步）：
-  gold_prices:
-    intl_price_usd | intl_price_change | domestic_price_cny |
-    domestic_price_change | tips_yield_10y | tips_yield_change | gold_note
   news_articles:
     title | content | summary | description | source | url | lang |
     stars_count | period_new_stars | blacklist_score | region | is_new_project
@@ -72,37 +69,11 @@ def safe(s):
         return ""
     return str(s).replace("\\n", "\n").replace("\\r", "").strip()
 
-def pct(v):
-    """涨跌百分比格式化，None → N/A。"""
-    if v is None:
-        return "N/A"
-    sign = "+" if v >= 0 else ""
-    return f"{sign}{v:.2f}%"
-
-def pp_diff(v):
-    """基点差值格式化，None → N/A。"""
-    if v is None:
-        return "N/A"
-    sign = "+" if v >= 0 else ""
-    return f"{sign}{v:.3f}pp"
-
 def fmt_stars(n):
     """star 数千分位格式化。"""
     if n is None or n == 0:
         return "N/A"
     return f"{n:,}"
-
-def fmt_cny(v):
-    """国内金价 CNY/克 格式化，None → N/A（采集未完成）。"""
-    if v is None:
-        return "N/A（采集未完成）"
-    return f"¥{v:,.2f}"
-
-def fmt_usd(v):
-    """国际金价 USD/盎司 格式化，None → N/A。"""
-    if v is None:
-        return "N/A"
-    return f"${v:,.2f}"
 
 def is_bad_desc(s: str) -> bool:
     """坏数据：空 / URL HTML 实体（&lt;a href=...） / 全英文无中文 / raw http URL。
@@ -135,59 +106,8 @@ def parse_news_row(raw):
         return None
 
 # ═══════════════════════════════════════════════════════════
-# MSG1：金价（gold_prices 表）
-# 字段：price_date | intl_price_usd | intl_price_change |
-#       domestic_price_cny | domestic_price_change |
-#       tips_yield_10y | tips_yield_change | gold_note
-# ═══════════════════════════════════════════════════════════
-
-GOLD_SQL = (
-    f"SELECT intl_price_usd, intl_price_change, domestic_price_cny, "
-    f"domestic_price_change, tips_yield_10y, tips_yield_change, gold_note "
-    f"FROM gold_prices WHERE price_date='{DATE_CST}';"
-)
-
-def build_msg1():
-    raw = sql(GOLD_SQL)
-    vals = [v.strip() for v in raw.split("|")]
-    if not vals or not vals[0]:
-        return None, f"💰 金价速览（{DATE_CST}）\n\n⚠️ 金价数据缺失。"
-
-    def gf(i):
-        try:
-            return float(vals[i]) if vals[i] else None
-        except (ValueError, IndexError):
-            return None
-
-    intl_usd  = gf(0)
-    intl_chg  = gf(1)
-    dom_cny   = gf(2)
-    dom_chg   = gf(3)
-    tips_y     = gf(4)
-    tips_chg   = gf(5)
-    gold_note  = vals[6].strip() if len(vals) > 6 else ""
-
-    table = (
-        f"| 指标 | 价格 | 涨跌 |\n"
-        f"|---|---|---|\n"
-        f"| 国际金价（USD/盎司） | {fmt_usd(intl_usd)} | {pct(intl_chg)} |\n"
-        f"| 国内金价（CNY/克） | {fmt_cny(dom_cny)} | {pct(dom_chg)} |\n"
-        f"| 美10年TIPS收益率 | {(f'{tips_y:.3f}%') if tips_y is not None else 'N/A'} | {pp_diff(tips_chg)} |"
-    )
-    if gold_note:
-        note = f"📊 {gold_note}"
-    else:
-        note = f"📊 数据日期：{DATE_CST}（无趋势点评）"
-    body = (
-        f"💰 雷达每日报告 · 金价速览（{DATE_CST} · {report_type}）\n\n"
-        f"{table}\n\n"
-        f"{note}"
-    )
-    return True, body
-
-# ═══════════════════════════════════════════════════════════
-# MSG2：AI 热讯（news_articles category='ai'）
-# 字段：title | summary | source | blacklist_score
+# MSG1：AI 热讯（news_articles category='ai'）
+# 字段：title | summary | source | blacklist_score | description
 # ═══════════════════════════════════════════════════════════
 
 AI_SQL = (
@@ -200,7 +120,7 @@ AI_SQL = (
     ") t;"
 ).format(DATE_CST=DATE_CST)
 
-def build_msg2():
+def build_ai():
     raw = sql(AI_SQL)
     items = []
     for line in raw.split("\n"):
@@ -235,7 +155,7 @@ def build_msg2():
     return len(items), "\n".join(lines).strip()
 
 # ═══════════════════════════════════════════════════════════
-# MSG3：GitHub 黑马（news_articles category='github'）
+# MSG2：GitHub 黑马（news_articles category='github'）
 # 字段：title | description | source(lang) | url |
 #       stars_count | period_new_stars | blacklist_score
 # 展示：⭐ 黑马分 | 今日+⭐ | 总⭐ + description(中文简介)
@@ -251,7 +171,7 @@ GH_SQL = (
     ") t;"
 ).format(DATE_CST=DATE_CST)
 
-def build_msg3():
+def build_gh():
     raw = sql(GH_SQL)
     repos = []
     for line in raw.split("\n"):
@@ -329,20 +249,17 @@ def build_msg3():
 # ═══════════════════════════════════════════════════════════
 
 def main():
-    gold_ok,  msg1 = build_msg1()
-    ai_count, msg2 = build_msg2()
-    gh_count, msg3 = build_msg3()
+    ai_count, msg1 = build_ai()
+    gh_count, msg2 = build_gh()
 
     print(f"===MSG1===\n{msg1}")
     print(f"\n===MSG2===\n{msg2}")
-    print(f"\n===MSG3===\n{msg3}")
     print(f"\n===META===\n"
           f"date={DATE_CST} "
           f"dow={DOW} "
           f"report_type={'monthly' if is_monthly else ('weekly' if is_weekly else 'daily')} "
           f"ai={ai_count} "
-          f"gh={gh_count} "
-          f"gold_ok={'true' if gold_ok else 'false'}")
+          f"gh={gh_count}")
 
 if __name__ == "__main__":
     main()
