@@ -127,6 +127,7 @@ npx skills add jacardl/viceroy-skills --skill <skill-name>
 | [**aihot**](skills/operations/aihot/SKILL.md) | AI 热点资讯查询 |
 | [**bid-analysis**](skills/operations/bid-analysis/SKILL.md) | 招投标 / 标书分析，生成应标清单与交付物清单 |
 | [**github-daily-trending**](skills/operations/github-daily-trending/SKILL.md) | 今天 GitHub 有什么趋势 |
+| [**gold-daily-report**](skills/operations/gold-daily-report/SKILL.md) | 黄金日报 / 六只手看黄金 |
 | [**radar-daily-report**](skills/operations/radar-daily-report/SKILL.md) | Radar 日报 |
 | [**radar-data-collection**](skills/operations/radar-data-collection/SKILL.md) | 舆情数据采集 |
 | [**webpage-audit**](skills/operations/webpage-audit/SKILL.md) | 网页审核 |

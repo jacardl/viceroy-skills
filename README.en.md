@@ -126,6 +126,7 @@ Examples:
 | [**aihot**](skills/operations/aihot/SKILL.md) | AI hot news query |
 | [**bid-analysis**](skills/operations/bid-analysis/SKILL.md) | Bid/RFP analysis — generate tender response and delivery checklists |
 | [**github-daily-trending**](skills/operations/github-daily-trending/SKILL.md) | What's trending on GitHub today |
+| [**gold-daily-report**](skills/operations/gold-daily-report/SKILL.md) | Gold daily report (six-watch framework) |
 | [**radar-daily-report**](skills/operations/radar-daily-report/SKILL.md) | Radar daily report |
 | [**radar-data-collection**](skills/operations/radar-data-collection/SKILL.md) | Public opinion data collection |
 | [**webpage-audit**](skills/operations/webpage-audit/SKILL.md) | Webpage audit |
